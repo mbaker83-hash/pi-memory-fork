@@ -1,15 +1,16 @@
-# pi-memory
+# @mbaker83/pi-memory
 
-[![npm version](https://img.shields.io/npm/v/pi-memory?color=cb3837&logo=npm)](https://www.npmjs.com/package/pi-memory)
-[![npm downloads](https://img.shields.io/npm/dm/pi-memory?color=cb3837&logo=npm)](https://www.npmjs.com/package/pi-memory)
-[![license](https://img.shields.io/npm/l/pi-memory)](LICENSE)
-[![omp status](https://omppackages.com/badge/pi-memory.svg)](https://omppackages.com/packages/pi-memory)
+**Jay Zeng created [pi-memory](https://github.com/jayzeng/pi-memory).** This independently maintained fork builds on his extension, its Markdown memory format, its tools and its documentation. The [original npm package](https://www.npmjs.com/package/pi-memory) is published by the upstream project. Jay Zeng's copyright and [MIT license](https://github.com/mbaker83-hash/pi-memory-fork/blob/main/LICENSE) are preserved.
 
-**The most popular memory extension for [pi](https://github.com/earendil-works/pi/)** — listed in the [official pi package directory](https://pi.dev/packages?name=pi-memory), with semantic search powered by [qmd](https://github.com/tobi/qmd).
+**Felipe Adeildo** wrote the [structured memory section fix in upstream PR #52](https://github.com/jayzeng/pi-memory/pull/52). This fork includes that contribution and the [upstream stable snapshot fix](https://github.com/jayzeng/pi-memory/commit/52b6ef0cd6441b361e114856414a0c62b2262ad2). Thanks to the upstream contributors and to [skyfallsin/pi-mem](https://github.com/skyfallsin/pi-mem) for the original inspiration.
 
-Thanks to https://github.com/skyfallsin/pi-mem for inspiration.
+Pi can keep preferences, decisions, daily logs and a scratchpad across sessions. You can read and edit the files directly. Optional [qmd](https://github.com/tobi/qmd) indexing adds keyword and semantic search.
 
-Your coding agent forgets everything between sessions. pi-memory gives it a memory: durable facts and decisions, a running daily log, and a scratchpad of things to come back to — all as plain markdown files you can read, edit, and commit. With optional [qmd](https://github.com/tobi/qmd) it also gets keyword, semantic, and hybrid **search** across everything it has ever remembered.
+## What changes on resume
+
+With the default `stable` mode, an unchanged snapshot no longer gets a fresh timestamp in the prompt. On Pi versions with structured prompt sections, memory has its own `<memory>` section. If a daily log changes, Pi can send the new section after the existing conversation. This can save a long prefill on servers that reuse matching prompt prefixes.
+
+**Provider support matters.** The section tags alone cannot preserve the prefix. Some clients fold later system messages into the initial prompt. See [provider configuration](#provider-configuration) for the setting and limitations.
 
 ## What it feels like
 
@@ -34,15 +35,52 @@ $ cat ~/.pi/agent/memory/MEMORY.md
 
 ## Installation
 
-```bash
-# Install from npm (recommended)
-pi install npm:pi-memory
-
-# …or from a local checkout
-pi install ./pi-memory
+```sh
+pi install npm:@mbaker83/pi-memory
 ```
 
-That's it — the six core tools (`memory_write`, `memory_forget`, `memory_restore`,
+### Switching from Jay Zeng's original package
+
+Back up your memory directory first. Both packages register the same tools, so use one at a time.
+
+```sh
+pi remove npm:pi-memory
+pi install npm:@mbaker83/pi-memory
+```
+
+Restart Pi or use `/reload`, then run `memory_status` and confirm the directory. The default is `~/.pi/agent/memory/`. Keep any existing `PI_MEMORY_DIR` override. The fork reads the same `MEMORY.md`, `SCRATCHPAD.md`, `daily/` and `recovery/` files and keeps the `pi-memory` qmd collection. No conversion is necessary. The first request after switching may rebuild the prefix.
+
+### Provider configuration
+
+For a compatible OpenAI Chat Completions endpoint, merge the following setting into the **existing** model override in `~/.pi/agent/models.json`. Substitute your provider and model IDs. Keep the other settings for that model.
+
+```json
+{
+  "providers": {
+    "your-provider": {
+      "modelOverrides": {
+        "your-model": {
+          "compat": {
+            "supportsMidConvoSystemMessages": true
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Only enable this if your provider, gateway and chat template accept system messages within a conversation and keep them in order. Check any fallback routes too. This package does not edit your model configuration. A different tool list, a changed prompt before the memory block, compaction or cache eviction can still cause a miss.
+
+**Privacy.** Pi can persist memory sections in session history, and the provider can receive earlier sections along with an update. Deleting an entry from the memory store does not erase copies in existing transcripts. Treat exported sessions as sensitive.
+
+### Local checkout
+
+```sh
+pi install ./pi-memory-fork
+```
+
+The six core tools (`memory_write`, `memory_forget`, `memory_restore`,
 `memory_read`, `scratchpad`, `memory_status`) work immediately with no other setup.
 Search is opt-in below.
 
@@ -114,7 +152,7 @@ If the first search doesn't find what you need, try rephrasing or switching mode
 
 ### Context injection
 
-Before every agent turn, the following are injected into the system prompt (in priority order):
+The memory block includes these sources in priority order.
 
 1. **Open scratchpad items** (up to 2K chars)
 2. **Today's daily log** (up to 3K chars, tail)
@@ -123,23 +161,14 @@ Before every agent turn, the following are injected into the system prompt (in p
 
 Total injection is capped at 16K chars.
 
-### KV cache-stable snapshot (default)
+### KV cache and snapshots
 
-Local prefix-caching runtimes (llama.cpp, vLLM, MLX) invalidate from the first divergent token onward. If the injected memory block changes turn-to-turn, every subsequent user / assistant / tool token gets reprocessed — effectively the entire conversation history each turn.
+The default `PI_MEMORY_SNAPSHOT=stable` reads memory at session start, including resume. The injected text excludes the snapshot time and reason. Ordinary writes and midnight rollover leave the current snapshot alone. Use `memory_read` or `memory_search` for fresh data during the session.
 
-To keep the prefix byte-stable, the extension snapshots the memory context at deliberate checkpoints and emits the same bytes for every turn in between. Snapshots refresh on:
+Compaction refreshes the snapshot after the handoff. Forget and restore operations refresh it so the current section reflects the change. If nothing changed, Pi can reuse the existing section. Older Pi versions without structured sections fall back to a full system prompt.
 
-- **`session_start`** — fresh snapshot per session
-- **`session_before_compact`** — handoff is written then snapshot refreshes (one intentional cache boundary at compaction)
-- **`session_start`** is the only checkpoint in `stable` mode. Long-term writes and day rollovers do **not** re-render the block: a refresh rewrites the tail of the system prompt and voids the prefix cache for the whole conversation, which is the cost the snapshot exists to avoid, paid on the most common in-session event. The written fact is already in tool-call history, and `memory_read` / `memory_search` reach the files directly.
-- **Deletions and restores** intentionally refresh the snapshot. These are rare, authority-changing operations: forgotten content must disappear from the prompt immediately, and pi does not copy deleted content into a persisted correction message merely to preserve the cache.
-- Set `PI_MEMORY_SNAPSHOT=refresh` for the old behaviour (refresh on long-term write and day rollover, with a `Snapshot <reason> at <hh:mm:ss>` caveat line).
-
-On pi versions with structured system prompt sections, the block goes in its own `<memory>` section instead of replacing the whole system prompt. When the block changes, as after a `/reload` that follows a daily write, pi keeps the cached prefix and appends the new block as a system message. Older pi versions still get the block appended to the system prompt. `per-turn` mode always replaces the system prompt, since a section rebuilt every turn would append the whole block to the transcript every turn.
-
-`memory_write` with `target: daily` and `scratchpad` writes do **not** mark dirty — they're high-frequency and the write content is already echoed via tool-call args. The model can always call `memory_read` / `memory_search` for the authoritative latest state.
-
-Set `PI_MEMORY_SNAPSHOT=per-turn` to opt out and restore the old per-turn rebuild behavior, including automatic per-prompt qmd search injection.
+- `PI_MEMORY_SNAPSHOT=refresh` also refreshes after long-term writes and day rollover and includes the snapshot timestamp.
+- `PI_MEMORY_SNAPSHOT=per-turn` rebuilds the full prompt and can inject search results on every turn. This can reduce prefix reuse.
 
 ### Selective injection (opt-in via `per-turn` mode)
 
@@ -190,7 +219,7 @@ This ensures in-progress context survives compaction and is visible in the next 
 | Variable | Values | Default | Description |
 |----------|--------|---------|-------------|
 | `PI_MEMORY_DIR` | path | `~/.pi/agent/memory` | Override the memory storage directory |
-| `PI_MEMORY_SNAPSHOT` | `stable`, `refresh`, `per-turn` | `stable` | `stable` snapshots once at session start and never re-renders it (deletions append a correction); `refresh` also re-renders on long-term writes and day rollover; `per-turn` rebuilds every turn (legacy behavior) |
+| `PI_MEMORY_SNAPSHOT` | `stable`, `refresh`, `per-turn` | `stable` | See [KV cache and snapshots](#kv-cache-and-snapshots) for when each mode reads new data. |
 | `PI_MEMORY_QMD_UPDATE` | `background`, `manual`, `off` | `background` | Controls automatic `qmd update` + `qmd embed` after writes |
 | `PI_MEMORY_QMD_SEARCH_TIMEOUT_MS` | positive integer (milliseconds) | `60000` | Sets the timeout for explicit `memory_search` qmd queries |
 | `PI_MEMORY_EMBED_PROBE_TIMEOUT_MS` | positive integer (milliseconds) | `15000` | Sets the timeout for the `memory_status` embeddings readiness probe. Raise it on slower machines if the probe reports `unknown` |
@@ -233,7 +262,7 @@ PI_E2E_PROVIDER=openai PI_E2E_MODEL=gpt-4o-mini npm run test:eval
 EVAL_RUNS=3 npm run test:eval
 ```
 
-All tests back up and restore existing memory files.
+Use an isolated test directory and synthetic memory for end-to-end tests.
 
 ### Test levels
 
@@ -255,23 +284,6 @@ pi -p -e ./index.ts "remember: I prefer dark mode"
 cat ~/.pi/agent/memory/MEMORY.md
 ```
 
-## Publishing (maintainers)
+## Changelog and support
 
-Releases are tag-driven. Pushing a `v*` tag runs the publish workflow, which
-lints, builds, runs the unit tests, verifies the tag matches `package.json`,
-and then publishes to npm.
-
-```bash
-# Bump version + create the matching git tag (updates package.json)
-npm version patch   # or minor / major
-
-# Push the commit and tag — this triggers .github/workflows/publish-npm.yml
-git push --follow-tags
-
-# Verify the published install
-pi install npm:pi-memory
-```
-
-## Changelog
-
-See [CHANGELOG.md](./CHANGELOG.md).
+See the [fork changelog](https://github.com/mbaker83-hash/pi-memory-fork/blob/main/CHANGELOG.md). Report fork-specific problems in [this issue tracker](https://github.com/mbaker83-hash/pi-memory-fork/issues). Please use synthetic examples and omit personal memory files and API credentials.

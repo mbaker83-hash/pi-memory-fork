@@ -6,14 +6,15 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.3] — 2027-01-01
+
+First release of the independent `@mbaker83/pi-memory` fork. The entries below 0.4.3 describe Jay Zeng's original [pi-memory](https://github.com/jayzeng/pi-memory) releases.
+
 ### Fixed
 
-- On pi versions with structured system prompt sections, the memory block goes
-  in a `memory` section instead of a replacement `systemPrompt`. A changed
-  block, such as after a `/reload` that follows a daily write, no longer
-  rewrites the whole prompt: pi appends it and keeps the cached prefix. Other
-  extensions' section changes also stay small deltas. Older pi versions and
-  `per-turn` mode keep the replacement. (#50, #37)
+- An unchanged stable snapshot no longer changes the beginning of the prompt on reload or resume. This includes the [upstream timestamp fix](https://github.com/jayzeng/pi-memory/commit/52b6ef0cd6441b361e114856414a0c62b2262ad2).
+- Memory updates use Pi's structured `memory` section when available, thanks to [Felipe Adeildo's PR #52](https://github.com/jayzeng/pi-memory/pull/52). Providers that preserve mid-conversation system messages can append the changed section while keeping earlier tokens intact. This addresses [#37](https://github.com/jayzeng/pi-memory/issues/37) and [#50](https://github.com/jayzeng/pi-memory/issues/50) in this fork.
+- Added [provider setup and migration instructions](https://github.com/mbaker83-hash/pi-memory-fork#provider-configuration). The memory file format and qmd collection are unchanged. Older hosts and `per-turn` mode still rebuild the system prompt.
 
 ## [0.4.2] — 2026-08-10
 
@@ -199,7 +200,9 @@ follows [Semantic Versioning](https://semver.org/).
 - qmd integration for keyword, semantic, and hybrid search.
 - Debounced background `qmd update` after writes.
 
-[Unreleased]: https://github.com/jayzeng/pi-memory/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/mbaker83-hash/pi-memory-fork/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/mbaker83-hash/pi-memory-fork/tree/v0.4.3
+[0.4.2]: https://github.com/jayzeng/pi-memory/tree/v0.4.2
 [0.4.0]: https://github.com/jayzeng/pi-memory/compare/v0.3.14...v0.4.0
 [0.3.14]: https://github.com/jayzeng/pi-memory/compare/v0.3.13...v0.3.14
 [0.3.13]: https://github.com/jayzeng/pi-memory/compare/v0.3.12...v0.3.13

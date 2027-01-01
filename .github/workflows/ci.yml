@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -30,6 +31,8 @@ jobs:
       - run: npm run build
       - name: Run unit tests
         run: npm test
+      - name: Check package contents
+        run: npm pack --dry-run --ignore-scripts
 
   unit-windows:
     name: unit (windows-latest)

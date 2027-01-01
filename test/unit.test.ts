@@ -193,8 +193,11 @@ describe("GitHub Actions workflows", () => {
 		expect(e2eWorkflow).toContain("run: npm run test:e2e");
 	});
 
-	test("publishes matching release tags on the supported Node runtime with provenance", () => {
-		expect(publishWorkflow).toContain('tags:\n      - "v*"');
+	test("only the owner can manually publish matching release tags with provenance", () => {
+		expect(publishWorkflow).toContain("workflow_dispatch:");
+		expect(publishWorkflow).not.toContain("push:");
+		expect(publishWorkflow).toContain("github.actor == github.repository_owner");
+		expect(publishWorkflow).toContain("startsWith(github.ref, 'refs/tags/v')");
 		expect(publishWorkflow).toContain(`NODE_AUTH_TOKEN: \${{ secrets.NPM_TOKEN }}`);
 		expect(publishWorkflow).toContain('node-version: "22.19.0"');
 		expect(publishWorkflow).toContain("id-token: write");
@@ -1411,6 +1414,26 @@ describe("lifecycle hooks", () => {
 		expect(sections.memory).toStartWith("## Memory");
 		expect(sections.memory).toContain("Remember this");
 		expect(sections.other).toBe("another extension");
+	});
+
+	test("a resumed session updates only memory, including when a prior value returns", async () => {
+		const file = path.join(tmpDir, "MEMORY.md");
+		const sections = { other: "keep this section", memory: "" };
+		const event = { systemPrompt: "original prompt", systemPromptOptions: { sections } };
+		const snapshots: string[] = [];
+		for (const text of ["First entry", "First entry", "Second entry", "First entry"]) {
+			fs.writeFileSync(file, text);
+			_resetMemorySnapshot();
+			expect(await hooks.before_agent_start(event, {})).toBeUndefined();
+			expect(event.systemPrompt).toBe("original prompt");
+			expect(sections.other).toBe("keep this section");
+			expect(sections.memory).toContain(text);
+			expect(sections.memory).not.toContain("Snapshot before_agent_start at");
+			snapshots.push(sections.memory);
+		}
+		expect(snapshots[1]).toBe(snapshots[0]);
+		expect(snapshots[2]).not.toBe(snapshots[0]);
+		expect(snapshots[3]).toBe(snapshots[0]);
 	});
 
 	test("before_agent_start removes its prompt section when memory is empty", async () => {
